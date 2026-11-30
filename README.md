@@ -200,8 +200,8 @@ The module's version is always the version of the filt-rs it embeds, which
    release, it updates `shim/`, rebuilds `filtrs.wasm` and opens a pull
    request that merges itself once CI passes.
 2. CI rebuilds `filtrs.wasm` from `shim/` and fails if the committed file
-   differs. The build is reproducible, and a test checks that the embedded
-   module reports the version `Cargo.lock` names.
+   differs, and a test checks that the embedded module reports the version
+   `Cargo.lock` names.
 3. `release.yaml` runs on every push to `main`. If no tag exists for the
    filt-rs version in `Cargo.lock`, it tags `v<version>` and writes the
    GitHub release.
@@ -224,10 +224,15 @@ mise run wasm             # rebuild filtrs.wasm after changing shim/
 mise run update-filt-rs   # what the daily workflow does
 ```
 
-Commit a changed `shim/` together with the `filtrs.wasm` it builds.
+The committed `filtrs.wasm` is the Linux x86_64 build that CI makes. The
+build is byte-for-byte reproducible on the same kind of host, but cargo hashes
+the host triple into symbol names, so a Mac produces a module that works the
+same but has different bytes. After changing `shim/`, push your branch, let
+CI's Wasm job fail, then run `mise run wasm-from-ci` to fetch its build and
+commit that.
 
 ## License
 
-filtrs-go is licensed under the [Apache License 2.0](LICENSE). filt-rs and
-the other crates compiled into `filtrs.wasm` keep their own licenses (MIT
+filtrs-go is licensed under the [MIT License](LICENSE), like filt-rs. filt-rs
+and the other crates compiled into `filtrs.wasm` keep their own licenses (MIT
 and/or Apache-2.0); see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

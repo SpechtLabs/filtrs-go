@@ -4,7 +4,7 @@ version = "0.0.0"
 edition = "2024"
 publish = false
 description = "Exposes filt-rs to Go as a WebAssembly (WASI preview 1) module."
-license = "Apache-2.0"
+license = "MIT"
 
 [lib]
 crate-type = ["cdylib"]
