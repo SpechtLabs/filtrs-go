@@ -1,6 +1,6 @@
 # Third-party notices
 
-filtrs-go is licensed under the Apache License 2.0 (see [LICENSE](LICENSE)).
+filtrs-go is licensed under the MIT License (see [LICENSE](LICENSE)).
 
 `filtrs.wasm`, which the Go package embeds, is compiled from
 [filt-rs](https://github.com/SierraSoftworks/filters) and the Rust crates it

@@ -37,37 +37,66 @@ shellcheck = "0.11.0"
 # Pins GitHub Actions to commit SHAs (see the update-gha task)
 pinact = "5.0.2"
 
-# Rebuilds filtrs.wasm from shim/. The build is reproducible: host paths that
-# would otherwise end up in panic messages (the cargo registry, this checkout)
-# are remapped, so the same Cargo.lock and Rust release give the same bytes on
-# any machine. CI's wasm job rebuilds it and fails if the committed file
-# differs.
+# Rebuilds filtrs.wasm from shim/. Host paths that would otherwise end up in
+# panic messages (the cargo registry, this checkout) are remapped, so the same
+# Cargo.lock and Rust release give the same bytes on any machine of the same
+# kind. Not across kinds: cargo hashes the host triple into every crate's
+# symbol names, and those decide the order the linker lays functions out in.
+#
+# The committed filtrs.wasm is therefore the Linux x86_64 build, which is what
+# CI and the update-filt-rs workflow run on. Elsewhere, `mise run wasm` builds
+# a functionally identical module for local testing; commit the canonical one
+# with `mise run wasm-from-ci` once CI has run on your branch.
 [tasks.wasm]
 description = "Build filt-rs to filtrs.wasm from shim/"
 sources = ["shim/Cargo.toml", "shim/Cargo.lock", "shim/build.rs", "shim/src/**/*.rs", ".mise.toml"]
 outputs = ["filtrs.wasm"]
-run = """
+run = '''
 set -euo pipefail
 cargo_home="${CARGO_HOME:-$HOME/.cargo}"
 export RUSTFLAGS="--remap-path-prefix=$cargo_home=/cargo --remap-path-prefix=$PWD=/filtrs-go"
 cargo build --manifest-path shim/Cargo.toml --release --locked --target wasm32-wasip1
 cp shim/target/wasm32-wasip1/release/filtrs_shim.wasm filtrs.wasm
-"""
+'''
 
 [tasks.wasm-check]
-description = "Check that filtrs.wasm is what shim/ builds"
+description = "Check that filtrs.wasm is what shim/ builds (on Linux x86_64)"
 # Both build in shim/target; one at a time.
 wait_for = ["shim-test"]
-run = """
+run = '''
 set -euo pipefail
-before="$(shasum -a 256 filtrs.wasm)"
+if [ "$(uname -sm)" != "Linux x86_64" ]; then
+  echo "Skipping: the committed filtrs.wasm is the Linux x86_64 build, which this host can't reproduce byte for byte. CI checks it."
+  exit 0
+fi
+before="$(sha256sum filtrs.wasm)"
 mise run --force wasm
-after="$(shasum -a 256 filtrs.wasm)"
+after="$(sha256sum filtrs.wasm)"
 if [ "$before" != "$after" ]; then
-  echo "filtrs.wasm is stale: run 'mise run wasm' and commit the result." >&2
+  echo "filtrs.wasm is stale: commit the one CI built ('mise run wasm-from-ci')." >&2
   exit 1
 fi
-"""
+'''
+
+# CI's Wasm job uploads the canonical filtrs.wasm as an artifact whenever the
+# committed one doesn't match. This fetches it from the latest CI run of the
+# current branch.
+[tasks.wasm-from-ci]
+description = "Fetch the canonical filtrs.wasm from this branch's latest CI run"
+run = '''
+set -euo pipefail
+branch="$(git branch --show-current)"
+run="$(gh run list --branch "$branch" --workflow CI --limit 1 --json databaseId --jq '.[0].databaseId')"
+if [ -z "$run" ]; then
+  echo "No CI run for $branch yet: push it first." >&2
+  exit 1
+fi
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+gh run download "$run" --name filtrs.wasm --dir "$tmp"
+cp "$tmp/filtrs.wasm" filtrs.wasm
+echo "filtrs.wasm now holds the build from CI run $run."
+'''
 
 # Moves the Rust side to its newest versions and rebuilds the wasm: filt-rs
 # and every other crate in shim/Cargo.lock (within their semver ranges, so a
