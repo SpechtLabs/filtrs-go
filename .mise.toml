@@ -1,0 +1,173 @@
+# .mise.toml — local tooling, exact pins (repo convention)
+#
+# The tasks below define how filtrs-go is built and checked; CI runs the same
+# tasks. Renovate keeps every pin in this file current.
+#
+# The repository is one Go module at the root, plus the Rust crate in shim/
+# that compiles filt-rs to filtrs.wasm, which the Go module embeds.
+
+# mise would otherwise read go.mod's go directive as the Go version to use.
+# Every tool comes from this file only.
+[settings]
+idiomatic_version_file_enable_tools = []
+
+[tools]
+# The toolchain everything runs on. go.mod's toolchain directive names the
+# same release.
+go = "1.27.4"
+
+# Builds shim/ to filtrs.wasm. The wasm32-wasip1 target is what Rust's std
+# needs for a clock (filt-rs's now()) and randomness (HashMap) inside wasm;
+# wazero provides both. Renovate leaves this pin alone: a new Rust changes the
+# wasm's bytes, so the update-filt-rs task moves it along with filt-rs instead.
+rust = { version = "1.100.1", targets = "wasm32-wasip1", components = "rustfmt,clippy", profile = "minimal" }
+
+# Pre-commit for Git hooks
+pre-commit = "4.7.0"
+
+# Linters. golangci-lint must match the version in .custom-gcl.yml; Renovate
+# groups the two into one PR.
+golangci-lint = "2.15.0"
+yamllint = "1.38.0"
+actionlint = "1.7.12"
+# actionlint runs shellcheck on every `run:` script when it's on PATH, and
+# silently skips them when it isn't.
+shellcheck = "0.11.0"
+
+# Pins GitHub Actions to commit SHAs (see the update-gha task)
+pinact = "5.0.2"
+
+# Rebuilds filtrs.wasm from shim/. The build is reproducible: host paths that
+# would otherwise end up in panic messages (the cargo registry, this checkout)
+# are remapped, so the same Cargo.lock and Rust release give the same bytes on
+# any machine. CI's wasm job rebuilds it and fails if the committed file
+# differs.
+[tasks.wasm]
+description = "Build filt-rs to filtrs.wasm from shim/"
+sources = ["shim/Cargo.toml", "shim/Cargo.lock", "shim/build.rs", "shim/src/**/*.rs", ".mise.toml"]
+outputs = ["filtrs.wasm"]
+run = """
+set -euo pipefail
+cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+export RUSTFLAGS="--remap-path-prefix=$cargo_home=/cargo --remap-path-prefix=$PWD=/filtrs-go"
+cargo build --manifest-path shim/Cargo.toml --release --locked --target wasm32-wasip1
+cp shim/target/wasm32-wasip1/release/filtrs_shim.wasm filtrs.wasm
+"""
+
+[tasks.wasm-check]
+description = "Check that filtrs.wasm is what shim/ builds"
+# Both build in shim/target; one at a time.
+wait_for = ["shim-test"]
+run = """
+set -euo pipefail
+before="$(shasum -a 256 filtrs.wasm)"
+mise run --force wasm
+after="$(shasum -a 256 filtrs.wasm)"
+if [ "$before" != "$after" ]; then
+  echo "filtrs.wasm is stale: run 'mise run wasm' and commit the result." >&2
+  exit 1
+fi
+"""
+
+# Moves the Rust side to its newest versions and rebuilds the wasm: filt-rs
+# and every other crate in shim/Cargo.lock (within their semver ranges, so a
+# new major filt-rs is never picked up here), and the Rust toolchain pinned
+# above. The update-filt-rs workflow runs it daily, and opens a pull request
+# only when filt-rs itself moved: the wasm's inputs change once per filt-rs
+# release, and each one is released as that filt-rs version.
+[tasks.update-filt-rs]
+description = "Update filt-rs, the shim's other crates and Rust, and rebuild filtrs.wasm"
+run = '''
+set -euo pipefail
+rust="$(mise latest rust)"
+perl -pi -e 's/^(rust = \{ version = ")[^"]+/${1}'"$rust"'/' .mise.toml
+mise install rust
+cargo update --manifest-path shim/Cargo.toml
+mise run wasm
+'''
+
+# The filt-rs version shim/Cargo.lock resolves, which is also this module's
+# version: release.yaml tags every new one.
+[tasks.filt-rs-version]
+description = "Print the filt-rs version filtrs.wasm is built from"
+run = '''awk '/^name = "filt-rs"$/ { getline; gsub(/version = |"/, ""); print; exit }' shim/Cargo.lock'''
+
+[tasks.build]
+description = "Build the Go module"
+run = "go build ./..."
+
+[tasks.test]
+description = "Run the tests with race detector and coverage"
+run = "go test -race -covermode=atomic -coverprofile=coverage.txt ./..."
+
+[tasks.shim-test]
+description = "Lint and check the Rust shim"
+run = [
+  "cargo fmt --manifest-path shim/Cargo.toml --check",
+  "cargo clippy --manifest-path shim/Cargo.toml --locked --target wasm32-wasip1 -- -D warnings",
+]
+
+# `mise run fmt` rewrites everything that has a canonical form; `mise run
+# lint` checks the same things without touching a file.
+[tasks.fmt]
+description = "Format everything: go.mod, Go and Rust sources"
+run = [
+  "go mod tidy",
+  "golangci-lint fmt",
+  "cargo fmt --manifest-path shim/Cargo.toml",
+]
+
+# golint-sl runs as a golangci-lint module plugin, so it has to be compiled into
+# a custom binary (./custom-gcl). Rebuilds only when .custom-gcl.yml changes.
+[tasks.lint-build]
+description = "Build the custom-gcl binary with the golint-sl plugin baked in"
+# The build downloads golangci-lint's whole dependency tree, and the module
+# proxy sometimes resets the HTTP/2 stream partway through. Modules already
+# downloaded stay in the cache, so a retry picks up where it failed.
+run = """
+for attempt in 1 2 3; do
+  golangci-lint custom && exit 0
+  echo "golangci-lint custom failed (attempt $attempt of 3)" >&2
+  sleep 10
+done
+exit 1
+"""
+sources = [".custom-gcl.yml"]
+outputs = ["custom-gcl"]
+
+[tasks.lint]
+description = "Lint Go (golangci-lint and golint-sl), YAML and workflows"
+depends = ["lint-build", "yaml-lint", "actionlint"]
+run = [{ task = "go-lint" }]
+
+[tasks.go-lint]
+description = "Lint Go with the custom-gcl binary lint-build wrote"
+run = "./custom-gcl run ./..."
+
+# A go.mod is what consumers resolve against, so an untidy one has to fail CI
+# rather than ship in a release.
+[tasks.mod-tidy]
+description = "Check that go.mod and go.sum are tidy"
+run = "go mod tidy -diff"
+
+[tasks.yaml-lint]
+description = "Lint every YAML file in the repository"
+run = "yamllint --strict ."
+
+[tasks.actionlint]
+description = "Lint the GitHub Actions workflows"
+run = "actionlint"
+
+[tasks.check]
+description = "The definition of done: every gate CI runs"
+depends = [
+  "lint",
+  "mod-tidy",
+  "shim-test",
+  "wasm-check",
+  "test",
+]
+
+[tasks.update-gha]
+description = "Pin GitHub Actions to commit SHAs (Renovate keeps them current afterwards)"
+run = "pinact run"

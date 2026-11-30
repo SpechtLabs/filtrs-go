@@ -1,0 +1,123 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    ":semanticCommits",
+    "helpers:pinGitHubActionDigests",
+    "customManagers:githubActionsVersions"
+  ],
+  "timezone": "Europe/Berlin",
+  "dependencyDashboard": true,
+  "dependencyDashboardTitle": "Dependency Dashboard",
+  "prHourlyLimit": 2,
+  "prConcurrentLimit": 8,
+  "rebaseWhen": "behind-base-branch",
+  "rangeStrategy": "bump",
+  "semanticCommitType": "chore",
+  "semanticCommitScope": "deps",
+  "labels": ["dependencies"],
+  "osvVulnerabilityAlerts": true,
+  "vulnerabilityAlerts": {
+    "labels": ["dependencies", "security"]
+  },
+  "postUpdateOptions": ["gomodTidy", "gomodUpdateImportPaths"],
+  "pre-commit": {
+    "enabled": true
+  },
+  "cargo": {
+    "description": "shim/ is updated by the update-filt-rs workflow, never by Renovate: hosted Renovate can't rebuild filtrs.wasm, so a Cargo bump alone would leave the committed wasm stale and fail CI. The workflow updates the crates, rebuilds the wasm and ships both as one release of the new filt-rs version.",
+    "enabled": false
+  },
+  "lockFileMaintenance": {
+    "enabled": true,
+    "schedule": ["before 6am on monday"],
+    "automerge": true
+  },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Track the golangci-lint version the custom-gcl binary is built from.",
+      "managerFilePatterns": ["/(^|/)\\.custom-gcl\\.yml$/"],
+      "matchStrings": ["(?:^|\\n)version:\\s*\"?(?<currentValue>v\\d+\\.\\d+\\.\\d+)\"?"],
+      "depNameTemplate": "golangci-lint",
+      "packageNameTemplate": "golangci/golangci-lint",
+      "datasourceTemplate": "github-releases",
+      "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
+      "description": "Track the golint-sl plugin version baked into custom-gcl.",
+      "managerFilePatterns": ["/(^|/)\\.custom-gcl\\.yml$/"],
+      "matchStrings": ["module:\\s*\"(?<depName>github\\.com/spechtlabs/golint-sl)\"\\s*\\n\\s*version:\\s*\"(?<currentValue>v[^\"]+)\""],
+      "datasourceTemplate": "go",
+      "versioningTemplate": "semver"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Automerge digest, pin, patch, and minor updates once CI passes.",
+      "matchUpdateTypes": ["digest", "pin", "pinDigest", "patch", "minor"],
+      "automerge": true,
+      "automergeType": "pr",
+      "platformAutomerge": true
+    },
+    {
+      "description": "Keep major updates explicit.",
+      "matchUpdateTypes": ["major"],
+      "automerge": false,
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "mise is pinned as MISE_VERSION in every workflow that sets it up; move them at once, and only to a release a day old.",
+      "matchDepNames": ["jdx/mise"],
+      "groupName": "mise",
+      "groupSlug": "mise",
+      "minimumReleaseAge": "1 day"
+    },
+    {
+      "description": "Group GitHub Actions updates together.",
+      "matchManagers": ["github-actions"],
+      "groupName": "GitHub Actions",
+      "groupSlug": "github-actions"
+    },
+    {
+      "description": "Group Go module updates together.",
+      "matchManagers": ["gomod"],
+      "matchDepTypes": ["require", "indirect"],
+      "groupName": "Go modules",
+      "groupSlug": "go-modules"
+    },
+    {
+      "description": "The Go toolchain is pinned twice, in .mise.toml and as go.mod's toolchain directive; move both in one PR.",
+      "matchDepNames": ["go"],
+      "matchDepTypes": ["toolchain", "golang", "tools"],
+      "matchManagers": ["mise", "gomod"],
+      "groupName": "Go toolchain",
+      "groupSlug": "go-toolchain"
+    },
+    {
+      "description": "Leave the go directive in go.mod alone: for a library it is the oldest Go its consumers can build with. Bump it by hand.",
+      "matchManagers": ["gomod"],
+      "matchDepTypes": ["golang"],
+      "enabled": false
+    },
+    {
+      "description": "Rust is pinned in .mise.toml, but a new Rust changes filtrs.wasm's bytes. The update-filt-rs workflow moves it with the next filt-rs release instead.",
+      "matchManagers": ["mise"],
+      "matchDepNames": ["rust"],
+      "enabled": false
+    },
+    {
+      "description": "golangci-lint is pinned in .mise.toml and .custom-gcl.yml; the two must never disagree.",
+      "matchDepNames": ["golangci-lint"],
+      "groupName": "golangci-lint",
+      "groupSlug": "golangci-lint"
+    },
+    {
+      "description": "golint-sl gets a PR of its own, since a new check can need code changes.",
+      "matchPackageNames": ["/golint-sl$/i"],
+      "groupName": "golint-sl",
+      "groupSlug": "golint-sl"
+    }
+  ]
+}

@@ -1,0 +1,145 @@
+name: Checks
+
+# Every check of the repository, as one reusable workflow. build.yaml calls it
+# for pull requests and release.yaml calls it for pushes to main, so a commit
+# is checked once, by the same jobs, wherever it shows up.
+on:
+  workflow_call:
+    secrets:
+      CODECOV_TOKEN:
+        required: false
+
+permissions:
+  contents: read
+
+env:
+  # Each job installs the tools it runs with mise-action's install_args;
+  # without this, `mise run` would install every tool in .mise.toml first.
+  MISE_TASK_RUN_AUTO_INSTALL: "false"
+  # mise itself, pinned, so mise-action's cache stays valid.
+  # renovate: datasource=github-releases depName=jdx/mise extractVersion=^v(?<version>.+)$
+  MISE_VERSION: 2026.11.16
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up mise
+        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          version: ${{ env.MISE_VERSION }}
+          install_args: go golangci-lint yamllint actionlint shellcheck
+
+      - name: Cache Go modules and build output
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+            ~/.cache/golangci-lint
+          key: go-lint-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: go-lint-${{ runner.os }}-
+
+      - name: Restore custom-gcl cache
+        id: custom-gcl-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: custom-gcl
+          key: custom-gcl-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.custom-gcl.yml', '.mise.toml') }}
+
+      # Builds ./custom-gcl (golangci-lint + golint-sl) and runs it, along
+      # with yamllint and actionlint.
+      - name: Lint
+        if: steps.custom-gcl-cache.outputs.cache-hit != 'true'
+        run: |
+          echo "::add-matcher::.github/actionlint-matcher.json"
+          mise run lint
+
+      - name: Lint with cached custom-gcl
+        if: steps.custom-gcl-cache.outputs.cache-hit == 'true'
+        run: |
+          chmod +x ./custom-gcl
+          mise run go-lint
+          mise run yaml-lint
+          echo "::add-matcher::.github/actionlint-matcher.json"
+          mise run actionlint
+
+      - name: Check go.mod is tidy
+        run: mise run mod-tidy
+
+  # The Rust shim: formatting and clippy, and that the committed filtrs.wasm is
+  # exactly what shim/ builds. The Go module embeds the committed file, so a
+  # stale one would ship a filt-rs that isn't the one Cargo.lock names.
+  wasm:
+    name: Wasm
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up mise
+        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          version: ${{ env.MISE_VERSION }}
+          install_args: rust
+
+      - name: Cache cargo registry and shim build output
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            shim/target
+          key: shim-${{ runner.os }}-${{ hashFiles('shim/Cargo.lock', '.mise.toml') }}
+          restore-keys: shim-${{ runner.os }}-
+
+      - name: Check formatting and clippy
+        run: mise run shim-test
+
+      - name: Check filtrs.wasm is what shim/ builds
+        run: mise run wasm-check
+
+      - name: Upload the rebuilt wasm on mismatch
+        if: failure()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: filtrs.wasm
+          path: filtrs.wasm
+
+  test:
+    name: Unit Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up mise
+        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          version: ${{ env.MISE_VERSION }}
+          install_args: go
+
+      - name: Cache Go modules and build output
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-test-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: go-test-${{ runner.os }}-
+
+      - name: Run tests
+        run: mise run test
+
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: coverage.txt
+          fail_ci_if_error: false

@@ -1,0 +1,122 @@
+name: Release
+
+# Every release of filtrs-go is a release of filt-rs: the module's version is
+# always the filt-rs version its embedded filtrs.wasm is built from, which
+# shim/Cargo.lock names. When a push to main passes the checks and that
+# version has no tag yet, this tags the commit v<version> and writes the
+# GitHub release. The Go module proxy picks the tag up; there is nothing else
+# to publish.
+#
+# A new filt-rs version reaches main through the update-filt-rs workflow's
+# pull request. Everything else merged to main (Go-side fixes, dependency
+# updates) ships with the next filt-rs release.
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Never cancel a release half-way. Each commit gets its own run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  # The gate: the same checks a pull request runs, including that filtrs.wasm
+  # is what shim/ builds and that it reports the version Cargo.lock names.
+  checks:
+    name: Checks
+    uses: ./.github/workflows/checks.yaml
+    secrets:
+      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+
+  release:
+    name: Tag and release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs:
+      - checks
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      # Two merges in quick succession: the older run leaves the release to
+      # the newer one, so the tag lands on main's tip.
+      - name: Refuse to act unless this run's head is still main's tip
+        id: still-current
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          tip="$(gh api "repos/${REPO}/commits/main" --jq .sha)"
+          if [ "$tip" = "$SHA" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "current=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::main has moved to $tip since this run started at $SHA; leaving the release to that run."
+          fi
+
+      - name: Read the embedded filt-rs version
+        id: version
+        if: steps.still-current.outputs.current == 'true'
+        run: |
+          set -euo pipefail
+          version="$(awk '/^name = "filt-rs"$/ { getline; gsub(/version = |"/, ""); print; exit }' shim/Cargo.lock)"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::shim/Cargo.lock names filt-rs '${version}', which isn't a release version."
+            exit 1
+          fi
+          major="$(head -1 go.mod | sed -n 's|.*/v\([0-9]*\)$|\1|p')"
+          if [ "${version%%.*}" -ge 2 ] && [ "${major:-1}" != "${version%%.*}" ]; then
+            echo "::error::filt-rs ${version} needs the module path to end in /v${version%%.*} before it can be tagged."
+            exit 1
+          fi
+          echo "tag=v${version}" >> "$GITHUB_OUTPUT"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          if git rev-parse -q --verify "refs/tags/v${version}" > /dev/null; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::v${version} is already released; this commit ships with the next filt-rs release."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Create the release
+        if: steps.still-current.outputs.current == 'true' && steps.version.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          notes="$(cat <<NOTES
+          Embeds [filt-rs ${VERSION}](https://crates.io/crates/filt-rs/${VERSION}). The language changes are in filt-rs's [release notes](https://github.com/SierraSoftworks/filters/releases/tag/v${VERSION}).
+
+          \`\`\`shell
+          go get github.com/spechtlabs/filtrs-go@${TAG}
+          \`\`\`
+          NOTES
+          )"
+          gh release create "$TAG" --target "$SHA" --title "$TAG" --notes "$notes" --generate-notes --latest
+
+      # Asks the module proxy for the new version, so the first `go get`
+      # doesn't wait on it and pkg.go.dev learns about it.
+      - name: Announce the version to the Go module proxy
+        if: steps.still-current.outputs.current == 'true' && steps.version.outputs.exists == 'false'
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          for attempt in 1 2 3 4 5; do
+            curl -fsS "https://proxy.golang.org/github.com/spechtlabs/filtrs-go/@v/${TAG}.info" && exit 0
+            sleep $((attempt * 10))
+          done
+          echo "::warning::The module proxy didn't serve ${TAG} yet; it will on the first request."

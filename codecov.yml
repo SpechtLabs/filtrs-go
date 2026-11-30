@@ -1,0 +1,11 @@
+# Codecov fails a pull request when the lines it changes are less than 85%
+# covered, or when it lowers the project's coverage.
+coverage:
+  status:
+    project:
+      default:
+        target: auto
+        threshold: 1%
+    patch:
+      default:
+        target: 85%

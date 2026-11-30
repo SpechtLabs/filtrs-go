@@ -1,0 +1,50 @@
+name: CI
+
+# Everything a pull request runs. The checks themselves live in checks.yaml,
+# which release.yaml calls for pushes to main, so a commit is checked once.
+#
+# The main ruleset requires one check, "CI passed", so this workflow runs on
+# every pull request: a path filter would leave a docs-only pull request
+# without the required check and block its merge.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a pull request supersedes its run in flight.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  checks:
+    name: Checks
+    uses: ./.github/workflows/checks.yaml
+    secrets:
+      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+
+  # The one check the main ruleset requires: it fails unless every job of
+  # checks.yaml succeeded.
+  ci-ok:
+    name: CI passed
+    if: always()
+    needs:
+      - checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Check the result of the checks
+        env:
+          RESULT: ${{ needs.checks.result }}
+        run: |
+          echo "Checks: ${RESULT}"
+          if [ "${RESULT}" != "success" ]; then
+            echo "::error::The checks ended as ${RESULT}."
+            exit 1
+          fi

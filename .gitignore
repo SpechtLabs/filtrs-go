@@ -1,0 +1,19 @@
+# Rust build output of the shim
+/shim/target/
+
+# Go test output
+coverage.txt
+*.test
+*.out
+
+# The golangci-lint binary with golint-sl baked in (`mise run lint-build`)
+/custom-gcl
+
+# commit-lint dependencies (`bun install` in .github/commit-lint)
+node_modules/
+
+# Editors and OS
+.idea/
+.vscode/
+*.swp
+.DS_Store

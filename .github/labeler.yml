@@ -1,0 +1,49 @@
+# Labels a pull request by the files it changes and its branch name. The
+# labeler job in pr-hygiene.yaml applies them, and drops one whose files the
+# pull request no longer touches.
+
+# The Rust shim and the wasm built from it
+wasm:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "shim/**"
+          - "filtrs.wasm"
+
+# Tests
+tests:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "**/*_test.go"
+          - "**/testdata/**"
+
+# Documentation
+documentation:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "**/*.md"
+
+# Build, release, and CI plumbing
+build:
+  - changed-files:
+      - any-glob-to-any-file:
+          - ".github/**"
+          - ".mise.toml"
+          - ".golangci.yaml"
+          - ".custom-gcl.yml"
+          - ".pre-commit-config.yaml"
+          - ".yamllint.yaml"
+          - ".editorconfig"
+          - "codecov.yml"
+          - "renovate.json"
+          - "go.mod"
+          - "go.sum"
+
+enhancement:
+  - head-branch:
+      - "^feat"
+      - "^feature"
+
+bug:
+  - head-branch:
+      - "^fix"
+      - "^bug"
