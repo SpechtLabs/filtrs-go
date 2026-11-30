@@ -1,0 +1,4 @@
+# The embedded filt-rs module. CI checks it byte for byte against what shim/
+# builds, so git must never convert line endings in it, try to diff or merge
+# it as text, or show it in pull request diffs.
+*.wasm binary linguist-generated=true
