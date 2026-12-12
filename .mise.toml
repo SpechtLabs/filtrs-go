@@ -14,7 +14,7 @@ idiomatic_version_file_enable_tools = []
 [tools]
 # The toolchain everything runs on. go.mod's toolchain directive names the
 # same release.
-go = "1.27.4"
+go = "1.27.5"
 
 # Builds shim/ to filtrs.wasm. The wasm32-wasip1 target is what Rust's std
 # needs for a clock (filt-rs's now()) and randomness (HashMap) inside wasm;
