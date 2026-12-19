@@ -129,6 +129,29 @@ filtrs.MustParse(`repo.stars > 10 && trim(repo.name) != ""`).Properties()
 // [repo.name repo.stars]
 ```
 
+### The parsed tree
+
+`Matches` needs the object in memory. When the objects live in a database,
+you can translate the filter into a query instead. `Tree()` returns the
+filter as filt-rs parsed it, with precedence and parentheses resolved:
+
+```go
+tree, err := filtrs.MustParse(`repo.public && repo.stars >= 50`).Tree()
+
+and := tree.(*filtrs.Logical)   // and.Operator == filtrs.OpAnd
+stars := and.Right.(*filtrs.Binary)
+stars.Left.(*filtrs.Property).Name // "repo.stars"
+stars.Operator                     // filtrs.OpGreaterEqual
+stars.Right.(*filtrs.Literal).Value // float64(50)
+```
+
+A node is a `*Literal`, `*Property`, `*Call`, `*Binary`, `*Logical`,
+`*Unary`, `*Like` or `*Regex`. The translation is yours to get right:
+filt-rs compares strings without regard to case unless the operator ends in
+`_cs`, treats a missing property as null, and calls null, false, 0, `""` and
+an empty tuple falsy. Refuse what your target language can't express, such as
+a function it doesn't have.
+
 ### Your own functions
 
 Functions written in Go work the same way as filt-rs's `Function` trait. They
@@ -183,7 +206,7 @@ collector reclaims a `Filter`, every instance frees its copy.
 
 ```text
 shim/          a Rust crate that depends on filt-rs from crates.io and exports
-               a small C ABI: parse, match, list properties
+               a small C ABI: parse, match, list properties, export the tree
 filtrs.wasm    shim/ built for wasm32-wasip1, committed, and embedded with go:embed
 *.go           runs filtrs.wasm on wazero and answers filt-rs's property
                lookups and function calls from Go
