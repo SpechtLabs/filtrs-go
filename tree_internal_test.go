@@ -9,7 +9,7 @@ import (
 // encoded builds a tree by hand that has every kind of node:
 // f(a) like_cs "x*" && (!(b matches "y") || 1 == c).
 func encoded() []byte {
-	str := func(buf []byte, s string) []byte { return appendString(buf, s) }
+	str := appendString
 
 	buf := []byte{nodeLogical}
 	buf = str(buf, OpAnd)
