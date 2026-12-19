@@ -171,7 +171,7 @@ type instance struct {
 	mod    api.Module
 	stderr *bytes.Buffer
 
-	alloc, free, parse, matches, properties, drop, outPtr, outLen, version api.Function
+	alloc, free, parse, matches, properties, tree, drop, outPtr, outLen, version api.Function
 
 	// handles maps a filter's ID to its handle in this instance.
 	handles map[uint64]uint32
@@ -208,6 +208,7 @@ func (e *engine) newInstance(ctx context.Context) (*instance, error) {
 		"filtrs_parse":      &inst.parse,
 		"filtrs_matches":    &inst.matches,
 		"filtrs_properties": &inst.properties,
+		"filtrs_tree":       &inst.tree,
 		"filtrs_drop":       &inst.drop,
 		"filtrs_out_ptr":    &inst.outPtr,
 		"filtrs_out_len":    &inst.outLen,

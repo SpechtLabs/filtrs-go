@@ -20,6 +20,8 @@
 //!   Go object whose properties the `get` import returns.
 //! - `filtrs_properties(handle) -> count`: writes the distinct property names
 //!   the filter references to the output buffer, as a list of strings.
+//! - `filtrs_tree(handle) -> len`: writes the filter's expression tree to the
+//!   output buffer, in the encoding [`Tree`] documents.
 //! - `filtrs_drop(handle)`: frees a parsed filter.
 //! - `filtrs_version() -> len`: writes the filt-rs version to the output buffer.
 //! - `filtrs_out_ptr()` / `filtrs_out_len()`: the output buffer.
@@ -334,6 +336,93 @@ impl<'a> ExprVisitor<'a, ()> for Properties<'a> {
 }
 
 // ---------------------------------------------------------------------------
+// The expression tree
+//
+// One tag byte per node, then its payload. Strings are a u32 length and
+// bytes, as in the value encoding. Operators travel as the symbol filt-rs
+// writes them with (`==`, `contains`, `&&`), so a new operator needs no
+// change here.
+//
+//   0 literal   value
+//   1 property  string name
+//   2 call      string name, u32 count, nodes
+//   3 binary    string operator, left node, right node
+//   4 logical   string operator, left node, right node
+//   5 unary     string operator, node
+//   6 like      u8 case-sensitive, string pattern, node
+//   7 matches   string pattern, node
+// ---------------------------------------------------------------------------
+
+const NODE_LITERAL: u8 = 0;
+const NODE_PROPERTY: u8 = 1;
+const NODE_CALL: u8 = 2;
+const NODE_BINARY: u8 = 3;
+const NODE_LOGICAL: u8 = 4;
+const NODE_UNARY: u8 = 5;
+const NODE_LIKE: u8 = 6;
+const NODE_MATCHES: u8 = 7;
+
+#[derive(Default)]
+struct Tree {
+    out: Vec<u8>,
+}
+
+impl<'a> ExprVisitor<'a, ()> for Tree {
+    fn visit_literal(&mut self, value: &'a FilterValue<'a>) {
+        self.out.push(NODE_LITERAL);
+        encode(value, &mut self.out);
+    }
+
+    fn visit_property(&mut self, name: &'a str) {
+        self.out.push(NODE_PROPERTY);
+        put_str(&mut self.out, name);
+    }
+
+    fn visit_function_call(&mut self, function: &'a dyn Function, args: &'a [Expr<'a>]) {
+        self.out.push(NODE_CALL);
+        put_str(&mut self.out, function.name());
+        self.out
+            .extend_from_slice(&(args.len() as u32).to_le_bytes());
+        for arg in args {
+            self.visit_expr(arg);
+        }
+    }
+
+    fn visit_binary(&mut self, left: &'a Expr<'a>, op: BinaryOperator, right: &'a Expr<'a>) {
+        self.out.push(NODE_BINARY);
+        put_str(&mut self.out, op.symbol());
+        self.visit_expr(left);
+        self.visit_expr(right);
+    }
+
+    fn visit_logical(&mut self, left: &'a Expr<'a>, op: LogicalOperator, right: &'a Expr<'a>) {
+        self.out.push(NODE_LOGICAL);
+        put_str(&mut self.out, op.symbol());
+        self.visit_expr(left);
+        self.visit_expr(right);
+    }
+
+    fn visit_unary(&mut self, op: UnaryOperator, right: &'a Expr<'a>) {
+        self.out.push(NODE_UNARY);
+        put_str(&mut self.out, op.symbol());
+        self.visit_expr(right);
+    }
+
+    fn visit_like(&mut self, left: &'a Expr<'a>, glob: &'a Glob) {
+        self.out.push(NODE_LIKE);
+        self.out.push(glob.is_case_sensitive() as u8);
+        put_str(&mut self.out, glob.pattern());
+        self.visit_expr(left);
+    }
+
+    fn visit_matches(&mut self, left: &'a Expr<'a>, regex: &'a CompiledRegex) {
+        self.out.push(NODE_MATCHES);
+        put_str(&mut self.out, regex.pattern());
+        self.visit_expr(left);
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Exports
 // ---------------------------------------------------------------------------
 
@@ -434,6 +523,22 @@ pub extern "C" fn filtrs_properties(handle: u32) -> i32 {
         }
         set_out(out);
         props.names.len() as i32
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn filtrs_tree(handle: u32) -> i32 {
+    FILTERS.with(|filters| {
+        let filters = filters.borrow();
+        let Some(Some(filter)) = filters.get(handle as usize) else {
+            return fail(format!("No parsed filter has the handle {handle}."));
+        };
+        let mut tree = Tree::default();
+        filter.visit(&mut tree);
+
+        let len = tree.out.len() as i32;
+        set_out(tree.out);
+        len
     })
 }
 
