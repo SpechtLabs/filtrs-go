@@ -3,8 +3,12 @@ name: Pull Request Hygiene
 # Squash merges take the PR title as the commit title, and the release notes
 # list them, so titles follow Conventional Commits. Versions don't come from
 # them: every release is the filt-rs version it embeds (see release.yaml).
+#
+# It runs on pull_request, because GitHub refuses to start this workflow on
+# pull_request_target. A pull request from a fork gets a read-only token there,
+# so its title is still checked, but the comment and the labels are left out.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, edited, synchronize]
 
 jobs:
@@ -23,7 +27,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88 # v3.0.5
-        if: always() && (steps.lint_pr_title.outputs.error_message != null)
+        if: always() && !github.event.pull_request.head.repo.fork && (steps.lint_pr_title.outputs.error_message != null)
         with:
           header: pr-title-lint-error
           message: |
@@ -37,13 +41,14 @@ jobs:
             ```
 
       - uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88 # v3.0.5
-        if: ${{ steps.lint_pr_title.outputs.error_message == null }}
+        if: ${{ !github.event.pull_request.head.repo.fork && steps.lint_pr_title.outputs.error_message == null }}
         with:
           header: pr-title-lint-error
           delete: true
 
   labeler:
     name: Label PR
+    if: ${{ !github.event.pull_request.head.repo.fork }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
